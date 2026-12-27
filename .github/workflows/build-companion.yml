@@ -33,7 +33,7 @@ jobs:
           cp Companion/app/build/outputs/apk/release/app-release.apk Minemusic-$TAG.apk
           sha256sum Minemusic-$TAG.apk > Minemusic-$TAG.apk.sha256
           { $tools/aapt2 dump badging Minemusic-$TAG.apk | head -1
-            $tools/apksigner verify --print-certs Minemusic-$TAG.apk | grep -E "DN|SHA-256"
+            $tools/apksigner verify --print-certs Minemusic-$TAG.apk | grep "certificate SHA-256"
             cat Minemusic-$TAG.apk.sha256; } | tee verify.txt
           expected="${{ vars.CERT_SHA256 }}"
           [ -z "$expected" ] || grep -qi "$expected" verify.txt || { echo "Signing certificate changed"; exit 1; }
