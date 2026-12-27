@@ -1,5 +1,10 @@
 name: Build Companion APK
-on: [push, workflow_dispatch]
+on:
+  workflow_dispatch:
+  push:
+    paths: [Companion.zip]
+permissions:
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -9,6 +14,30 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.9' }
-      - run: unzip -o Companion.zip && gradle -p Companion assembleDebug
-      - uses: actions/upload-artifact@v4
-        with: { name: Companion-apk, path: Companion/app/build/outputs/apk/debug/app-debug.apk }
+      - name: Test, build and sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] || { echo "Add both signing secrets first"; exit 1; }
+          export KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+          export VERSION_CODE=$((GITHUB_RUN_NUMBER + 100)) VERSION_NAME="0.6.$GITHUB_RUN_NUMBER"
+          unzip -o Companion.zip
+          gradle -p Companion testReleaseUnitTest assembleRelease
+          rm "$KEYSTORE_FILE"
+          echo "TAG=v$VERSION_NAME" >> "$GITHUB_ENV"
+      - name: Verify and checksum
+        run: |
+          tools=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          cp Companion/app/build/outputs/apk/release/app-release.apk Minemusic-$TAG.apk
+          sha256sum Minemusic-$TAG.apk > Minemusic-$TAG.apk.sha256
+          { $tools/aapt2 dump badging Minemusic-$TAG.apk | head -1
+            $tools/apksigner verify --print-certs Minemusic-$TAG.apk | grep -E "DN|SHA-256"
+            cat Minemusic-$TAG.apk.sha256; } | tee verify.txt
+          expected="${{ vars.CERT_SHA256 }}"
+          [ -z "$expected" ] || grep -qi "$expected" verify.txt || { echo "Signing certificate changed"; exit 1; }
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$TAG" Minemusic-$TAG.apk Minemusic-$TAG.apk.sha256 --title "Companion $TAG" --notes-file verify.txt
